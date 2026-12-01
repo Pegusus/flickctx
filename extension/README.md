@@ -19,11 +19,15 @@ Gives Flickctx structured browser data (URL, DOM under the mark, Set-of-Marks re
 | `som` | Stamp `data-flickctx-ref=eN` on interactive elements; `showBadges: true` only when Guide intent is active |
 | `highlight` | Draw rings on **ref** and/or CSS selector |
 | `click` | Scroll into view + click by **ref** and/or selector |
+| `ensure_tab` | Activate a matching tab (URL/title), or open `url` if missing |
+| `list_tabs` | List http(s) tabs for matching |
 | `clear` | Remove in-page highlights and SoM badges |
 
 ## Intent gating
 
 Numbered SoM badges are **not** shown for normal Mark / Ask. Flickctx passes `showBadges: true` only for Guide me / explicit walkthrough intent.
+
+When Guide asks about another site (AWS, Datadog, …) and that tab isn’t active, Flickctx calls `ensure_tab` first (switch or open), then highlights on the right page.
 
 ## Privacy
 

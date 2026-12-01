@@ -28,6 +28,9 @@ const {
   buildGuideAdvancePrompt,
   extractGuideBlock,
   guideStepToHighlightPayload,
+  inferTabHint,
+  tabHintFromStep,
+  urlMatchesHint,
 } = require("../src/guide");
 const { createGuideHost } = require("./guideHost");
 const { createBrowserBridge } = require("../src/browserBridge");
@@ -1177,8 +1180,64 @@ function guideTargetFromStep(step) {
   return null;
 }
 
-async function presentGuideStep(step, { note, act = false } = {}) {
+function resolveGuideTabHint(goal, step = null) {
+  return tabHintFromStep(step) || inferTabHint(goal) || null;
+}
+
+async function ensureGuideBrowserTab(goal, step = null) {
+  if (!browserBridge.isExtensionConnected()) return null;
+  const hint = resolveGuideTabHint(goal, step);
+  if (!hint) return null;
+
+  const currentUrl =
+    browserBridge.getLatestContext()?.url ||
+    lastBrowserContext?.url ||
+    lastFrontmost?.url ||
+    "";
+  if (urlMatchesHint(currentUrl, hint)) {
+    return { ok: true, skipped: true, url: currentUrl };
+  }
+
+  try {
+    const result = await browserBridge.ensureTab(hint);
+    // Give the page / context push a moment before SoM or highlight.
+    await new Promise((r) => setTimeout(r, result?.created ? 1200 : 450));
+    return result;
+  } catch (err) {
+    console.warn("ensure tab failed:", err.message || err);
+    return null;
+  }
+}
+
+async function recaptureGuideDisplay() {
+  const display = displayFromMarkMeta();
+  const shot = await captureDisplayPng(display);
+  if (lastImagePath && lastImagePath !== shot) {
+    try {
+      fs.unlinkSync(lastImagePath);
+    } catch {
+      /* ignore */
+    }
+  }
+  lastImagePath = shot;
+  lastMarkMeta = {
+    ...(lastMarkMeta || {}),
+    displayId: display.id,
+    displayBounds: { ...display.bounds },
+    screenRect: { ...display.bounds },
+  };
+  return shot;
+}
+
+async function presentGuideStep(step, { note, act = false, goal = "" } = {}) {
   if (!lastMarkMeta?.displayBounds) return;
+  clearHighlights();
+
+  const navHint = tabHintFromStep(step);
+  if (navHint && browserBridge.isExtensionConnected()) {
+    await ensureGuideBrowserTab(goal || guideState?.goal || "", step);
+  }
+
   const payload = guideStepToHighlightPayload(step);
   const items = payload
     ? toScreenHighlights(payload, {
@@ -1187,10 +1246,14 @@ async function presentGuideStep(step, { note, act = false } = {}) {
         screenRect: lastMarkMeta.displayBounds,
       })
     : [];
-  clearHighlights();
 
   const target = guideTargetFromStep(step);
-  if (target && browserBridge.isExtensionConnected()) {
+  const isNavigate =
+    String(step?.action || "").toLowerCase() === "navigate" ||
+    String(step?.action || "").toLowerCase() === "open_tab" ||
+    String(step?.action || "").toLowerCase() === "switch_tab";
+
+  if (target && !isNavigate && browserBridge.isExtensionConnected()) {
     try {
       await browserBridge.highlight([
         {
@@ -1247,8 +1310,13 @@ async function advanceGuide() {
   guideHost.setBusy(true);
   try {
     // If the current step named a selector, click it before re-capturing
+    const prevAction = String(guideState.lastAction || "click").toLowerCase();
+    const prevWasNavigate =
+      prevAction === "navigate" ||
+      prevAction === "open_tab" ||
+      prevAction === "switch_tab";
     const prevTarget =
-      guideState.lastRef || guideState.lastSelector
+      !prevWasNavigate && (guideState.lastRef || guideState.lastSelector)
         ? {
             ref: guideState.lastRef || "",
             selector: guideState.lastSelector || "",
@@ -1264,6 +1332,8 @@ async function advanceGuide() {
     } else {
       await new Promise((r) => setTimeout(r, 350));
     }
+    // Heuristic: if the goal needs AWS/etc and we're still on the wrong tab, switch now.
+    await ensureGuideBrowserTab(guideState.goal);
     const display = displayFromMarkMeta();
     const shot = await captureDisplayPng(display);
     if (lastContextImagePath && lastContextImagePath !== shot) {
@@ -1343,12 +1413,21 @@ async function advanceGuide() {
     }
     guideState.lastSelector = step.selector || "";
     guideState.lastRef = step.ref || "";
+    guideState.lastAction = step.action || "click";
     if (step.done) {
       guideState.done = true;
-      await presentGuideStep(step, { note: cleanText });
+      await presentGuideStep(step, { note: cleanText, goal: guideState.goal });
       return;
     }
-    await presentGuideStep(step, { note: cleanText });
+    await presentGuideStep(step, { note: cleanText, goal: guideState.goal });
+    if (
+      step.action === "navigate" ||
+      step.action === "open_tab" ||
+      step.action === "switch_tab"
+    ) {
+      // Continue after this advance releases busy.
+      guideState.pendingAdvance = true;
+    }
   } catch (err) {
     console.warn("guide advance failed:", err.message || err);
     exitGuide();
@@ -1359,6 +1438,12 @@ async function advanceGuide() {
   } finally {
     busy = false;
     guideHost.setBusy(false);
+    if (guideState?.pendingAdvance) {
+      guideState.pendingAdvance = false;
+      setTimeout(() => {
+        advanceGuide().catch((err) => console.warn(err));
+      }, 400);
+    }
   }
 }
 
@@ -1368,6 +1453,7 @@ async function runExplain(imagePath, question = "", opts = {}) {
   const route = activeRoute;
   const guide =
     Boolean(opts.guide) || isGuideIntent(question, Boolean(opts.guide));
+  let askImagePath = imagePath;
   win.webContents.send("result:loading", {
     projectPath: config.projectPath,
     route: route
@@ -1377,13 +1463,21 @@ async function runExplain(imagePath, question = "", opts = {}) {
   });
 
   if (guide && lastMarkMeta) {
+    const switched = await ensureGuideBrowserTab(question);
+    if (switched && !switched.skipped) {
+      try {
+        askImagePath = await recaptureGuideDisplay();
+      } catch (err) {
+        console.warn("guide recapture after tab switch failed:", err.message || err);
+      }
+    }
     await refreshBrowserContext(lastMarkMeta.screenRect || lastMarkMeta.displayBounds, {
       showBadges: true,
     });
   }
 
   const askText = withBrowserContext(
-    guide ? buildGuideStartPrompt(question, imagePath) : question
+    guide ? buildGuideStartPrompt(question, askImagePath) : question
   );
 
   try {
@@ -1393,7 +1487,7 @@ async function runExplain(imagePath, question = "", opts = {}) {
       result = await sendToAgentSession({
         session: route,
         question: askText,
-        imagePath,
+        imagePath: askImagePath,
         onProgress: (progress) => {
           if (!win.isDestroyed()) {
             win.webContents.send("result:stream", {
@@ -1410,7 +1504,7 @@ async function runExplain(imagePath, question = "", opts = {}) {
         apiKeySource: config.apiKeySource,
         model: config.model,
         projectPath: config.projectPath,
-        imagePath,
+        imagePath: askImagePath,
         contextImagePath: lastContextImagePath,
         frontmost: lastFrontmost,
         question: askText,
@@ -1465,7 +1559,7 @@ async function runExplain(imagePath, question = "", opts = {}) {
     let width = null;
     let height = null;
     try {
-      const sz = nativeImage.createFromPath(imagePath).getSize();
+      const sz = nativeImage.createFromPath(askImagePath).getSize();
       width = sz.width;
       height = sz.height;
     } catch {
@@ -1497,12 +1591,25 @@ async function runExplain(imagePath, question = "", opts = {}) {
         done: Boolean(guideStep.done),
         lastSelector: guideStep.selector || "",
         lastRef: guideStep.ref || "",
+        lastAction: guideStep.action || "click",
       };
       try {
-        await presentGuideStep(guideStep, { note: explanation });
+        await presentGuideStep(guideStep, {
+          note: explanation,
+          goal: guideState.goal,
+        });
         highlightCount = guideStep.done ? 0 : 1;
         if (resultWindow && !resultWindow.isDestroyed()) {
           resultWindow.hide();
+        }
+        // After switching/opening the right tab, continue once this ask releases busy.
+        if (
+          !guideStep.done &&
+          (guideStep.action === "navigate" ||
+            guideStep.action === "open_tab" ||
+            guideStep.action === "switch_tab")
+        ) {
+          guideState.pendingAdvance = true;
         }
       } catch (err) {
         console.warn("guide overlay failed:", err.message || err);
@@ -1665,7 +1772,7 @@ function registerIpc() {
     resultOpenBeforeMark = false;
     hideOverlay();
     try {
-      // Capture after overlay hides so the dimmer isn't in the shot
+      // Capture after overlay hides so the ink/hint aren't in the shot
       await new Promise((r) => setTimeout(r, 120));
       const display = screen.getDisplayNearestPoint({
         x: Math.round(rect.x + rect.width / 2),
@@ -1893,6 +2000,12 @@ function registerIpc() {
       await runExplain(imagePath, question, { guide });
     } finally {
       busy = false;
+      if (guideState?.pendingAdvance) {
+        guideState.pendingAdvance = false;
+        setTimeout(() => {
+          advanceGuide().catch((err) => console.warn(err));
+        }, 400);
+      }
     }
   });
 

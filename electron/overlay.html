@@ -15,12 +15,7 @@
         font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
         user-select: none;
       }
-      #dim {
-        position: fixed;
-        inset: 0;
-        background: rgba(8, 10, 14, 0.42);
-        z-index: 1;
-      }
+      /* No full-screen dim — keep the desktop readable while marking. */
       #canvas {
         position: fixed;
         inset: 0;
@@ -61,7 +56,6 @@
     </style>
   </head>
   <body>
-    <div id="dim"></div>
     <canvas id="canvas"></canvas>
     <div id="bounds"></div>
     <div id="hint">

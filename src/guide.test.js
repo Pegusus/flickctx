@@ -4,6 +4,9 @@ const {
   extractGuideBlock,
   guideStepToHighlightPayload,
   buildGuideStartPrompt,
+  inferTabHint,
+  urlMatchesHint,
+  tabHintFromStep,
 } = require("./guide");
 
 assert.strictEqual(isGuideIntent("where are the pods?"), false);
@@ -46,6 +49,28 @@ const byRef = extractGuideBlock(
 );
 assert.strictEqual(byRef.step.ref, "e4");
 
-assert.ok(buildGuideStartPrompt("find pods", "/tmp/a.png").includes("GUIDE MODE"));
+const nav = extractGuideBlock(
+  '```flickctx-guide\n{"done":false,"step":1,"label":"Open AWS Console tab","action":"navigate","url":"https://console.aws.amazon.com/","urlMatch":"console.aws.amazon.com"}\n```'
+);
+assert.ok(nav.step);
+assert.strictEqual(nav.step.action, "navigate");
+assert.ok(nav.step.url.includes("console.aws.amazon.com"));
+assert.strictEqual(guideStepToHighlightPayload(nav.step), null);
+assert.ok(tabHintFromStep(nav.step));
+
+const awsHint = inferTabHint("guide me to the AWS RDS ACU chart");
+assert.ok(awsHint);
+assert.strictEqual(awsHint.urlIncludes, "console.aws.amazon.com");
+assert.ok(
+  urlMatchesHint("https://us-east-1.console.aws.amazon.com/rds/home", awsHint)
+);
+assert.strictEqual(
+  urlMatchesHint("https://app.datadoghq.com/logs", awsHint),
+  false
+);
+
+const prompt = buildGuideStartPrompt("find pods", "/tmp/a.png");
+assert.ok(prompt.includes("GUIDE MODE"));
+assert.ok(prompt.includes("navigate"));
 
 console.log("guide.test.js ok");

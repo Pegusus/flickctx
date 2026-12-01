@@ -9,7 +9,8 @@
  *   POST /v1/result           — command results
  *
  * Electron:
- *   getStatus / getLatestContext / inspectMark / highlight / click / clear
+ *   getStatus / getLatestContext / inspectMark / highlight / click / clear /
+ *   ensureTab / listTabs
  */
 const http = require("http");
 const { EventEmitter } = require("events");
@@ -238,6 +239,31 @@ function createBrowserBridge({ port = DEFAULT_PORT } = {}) {
     clearHighlights() {
       if (!isExtensionFresh()) return Promise.resolve({ ok: true, skipped: true });
       return enqueue("clear", {}, { timeoutMs: 3000 }).catch(() => ({ ok: false }));
+    },
+    listTabs() {
+      if (!isExtensionFresh()) {
+        return Promise.reject(new Error("Flickctx browser extension not connected"));
+      }
+      return enqueue("list_tabs", {}, { timeoutMs: 5000 });
+    },
+    /**
+     * Activate a matching browser tab, or open `url` when missing.
+     * @param {{ url?: string, urlIncludes?: string, titleIncludes?: string, openIfMissing?: boolean }} hint
+     */
+    ensureTab(hint = {}) {
+      if (!isExtensionFresh()) {
+        return Promise.reject(new Error("Flickctx browser extension not connected"));
+      }
+      return enqueue(
+        "ensure_tab",
+        {
+          url: hint.url || "",
+          urlIncludes: hint.urlIncludes || hint.urlMatch || "",
+          titleIncludes: hint.titleIncludes || hint.titleMatch || "",
+          openIfMissing: hint.openIfMissing !== false,
+        },
+        { timeoutMs: 20000 }
+      );
     },
     on: bus.on.bind(bus),
   };

@@ -47,6 +47,31 @@ async function main() {
   });
   await somPending;
 
+  const ensurePending = bridge.ensureTab({
+    url: "https://console.aws.amazon.com/",
+    urlIncludes: "console.aws.amazon.com",
+  });
+  const ensurePoll = await fetch(`http://127.0.0.1:${port}/v1/poll`).then((r) =>
+    r.json()
+  );
+  assert.strictEqual(ensurePoll.commands[0].type, "ensure_tab");
+  assert.strictEqual(
+    ensurePoll.commands[0].payload.urlIncludes,
+    "console.aws.amazon.com"
+  );
+  await fetch(`http://127.0.0.1:${port}/v1/result`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      id: ensurePoll.commands[0].id,
+      ok: true,
+      created: true,
+      url: "https://console.aws.amazon.com/",
+    }),
+  });
+  const ensureResult = await ensurePending;
+  assert.strictEqual(ensureResult.ok, true);
+
   await bridge.stop();
   console.log("browserBridge.test.js ok");
 }
