@@ -219,7 +219,7 @@
   function snapshotSom({ showBadges = false, screenRect } = {}) {
     clearBadges();
     const client = screenRect ? screenToClient(screenRect) : null;
-    const seeds = collectSomCandidates(32);
+    const seeds = collectSomCandidates(120);
     const elements = [];
     const stamped = [];
     let idx = 0;
@@ -239,7 +239,7 @@
       stamped.push({ el, ref });
       const d = describe(el, ref);
       if (d) elements.push(d);
-      if (elements.length >= 20) break;
+      if (elements.length >= 40) break;
     }
     if (showBadges === true) {
       paintBadges(stamped);

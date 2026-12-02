@@ -4,6 +4,8 @@ const {
   extractGuideBlock,
   guideStepToHighlightPayload,
   buildGuideStartPrompt,
+  buildGuideAdvancePrompt,
+  buildGuideRetryPrompt,
   inferTabHint,
   urlMatchesHint,
   tabHintFromStep,
@@ -72,5 +74,10 @@ assert.strictEqual(
 const prompt = buildGuideStartPrompt("find pods", "/tmp/a.png");
 assert.ok(prompt.includes("GUIDE MODE"));
 assert.ok(prompt.includes("navigate"));
+
+const adv = buildGuideAdvancePrompt("find pods", 2, "/tmp/b.png", ["Click Clusters"]);
+assert.ok(adv.includes("Click Clusters"));
+assert.ok(adv.includes("never only prose"));
+assert.ok(buildGuideRetryPrompt("find pods", 2).includes("flickctx-guide"));
 
 console.log("guide.test.js ok");

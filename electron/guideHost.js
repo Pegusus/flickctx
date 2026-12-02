@@ -110,6 +110,17 @@ function createGuideHost() {
     }
   }
 
+  function hide() {
+    if (win && !win.isDestroyed()) win.hide();
+  }
+
+  function reveal() {
+    if (win && !win.isDestroyed()) {
+      win.showInactive();
+      win.setIgnoreMouseEvents(true, { forward: true });
+    }
+  }
+
   function isOpen() {
     return Boolean(win && !win.isDestroyed() && win.isVisible());
   }
@@ -118,6 +129,8 @@ function createGuideHost() {
     show,
     setBusy,
     setIgnoreMouse,
+    hide,
+    reveal,
     destroy,
     isOpen,
   };

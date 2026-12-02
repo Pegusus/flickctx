@@ -150,6 +150,8 @@ function buildGuideStartPrompt(goal, imagePath) {
     "- space MUST be \"display\" (coords relative to the full screenshot).",
     "- x,y,w,h are normalized 0–1 floats for the target control.",
     "- If Set-of-Marks refs were provided in context, prefer `\"ref\"` (e.g. \"e3\"); use \"selector\" as fallback.",
+    "- The label must name the control's visible text so Flickctx can match it to the page (e.g. \"Click Clusters\").",
+    "- The screenshot includes the browser tab bar and address bar at the top; x,y are normalized over the WHOLE image, measure carefully.",
     "- label ≤ 48 chars, imperative (e.g. \"Click Clusters in the left nav\").",
     "- If the goal is already satisfied on this screen, set done:true and omit x/y (or set them to the confirming region).",
     "- If you cannot see a useful target, still return done:false with your best guess box, or done:true with label explaining why.",
@@ -158,23 +160,45 @@ function buildGuideStartPrompt(goal, imagePath) {
   ].join("\n");
 }
 
-function buildGuideAdvancePrompt(goal, stepNumber, imagePath) {
+function buildGuideAdvancePrompt(goal, stepNumber, imagePath, previousLabels = []) {
   const g = String(goal || "").trim();
   const n = Math.max(1, Number(stepNumber) || 1);
-  return [
+  const prev = (Array.isArray(previousLabels) ? previousLabels : [])
+    .map((l) => String(l || "").trim())
+    .filter(Boolean)
+    .slice(-6);
+  const lines = [
     "Flickctx GUIDE MODE — continue. The user followed the previous pointer.",
     `Fresh screenshot path: ${imagePath}`,
     "Look at this NEW screen (vision / Read the image file).",
     "",
     "Point to the SINGLE next UI control. Same format as before:",
     "```flickctx-guide",
-    `{"done":false,"step":${n},"label":"…","action":"click","space":"display","x":0,"y":0,"w":0,"h":0}`,
+    `{"done":false,"step":${n},"label":"…","action":"click","ref":"e3","space":"display","x":0,"y":0,"w":0,"h":0}`,
     "```",
+    "Always reply with a short sentence AND exactly one flickctx-guide block — never only prose.",
+    "Prefer `ref` from the Set-of-Marks list; the label must match that element's visible text.",
     "If a different browser tab/site is required and not visible, return action:\"navigate\" with url + urlMatch instead of fake coords.",
-    "If the goal is reached, return done:true.",
-    "",
-    `Original goal: ${g}`,
-    `This is guide step ${n}.`,
+    "Return done:true ONLY if the original goal is visibly achieved on this screen. Otherwise keep guiding.",
+    "Do not repeat a step the user already completed.",
+  ];
+  if (prev.length) {
+    lines.push("", "Steps already shown:", ...prev.map((l, i) => `  ${i + 1}. ${l}`));
+  }
+  lines.push("", `Original goal: ${g}`, `This is guide step ${n}.`);
+  return lines.join("\n");
+}
+
+function buildGuideRetryPrompt(goal, stepNumber) {
+  const n = Math.max(1, Number(stepNumber) || 1);
+  return [
+    "Your last reply had no valid flickctx-guide block.",
+    "Reply again with one short sentence, then exactly one fenced block:",
+    "```flickctx-guide",
+    `{"done":false,"step":${n},"label":"short imperative","action":"click","ref":"e3","space":"display","x":0.1,"y":0.1,"w":0.1,"h":0.05}`,
+    "```",
+    "Use a ref from the Set-of-Marks list when you can.",
+    `Goal: ${String(goal || "").trim()}`,
   ].join("\n");
 }
 
@@ -319,6 +343,7 @@ module.exports = {
   isGuideIntent,
   buildGuideStartPrompt,
   buildGuideAdvancePrompt,
+  buildGuideRetryPrompt,
   extractGuideBlock,
   guideStepToHighlightPayload,
   inferTabHint,

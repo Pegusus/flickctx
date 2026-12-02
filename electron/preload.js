@@ -65,6 +65,9 @@ contextBridge.exposeInMainWorld("flickctx", {
   onResultDone: (cb) => {
     ipcRenderer.on("result:done", (_e, data) => cb(data));
   },
+  onResultGuideStep: (cb) => {
+    ipcRenderer.on("result:guide-step", (_e, data) => cb(data));
+  },
   onResultError: (cb) => {
     ipcRenderer.on("result:error", (_e, data) => cb(data));
   },

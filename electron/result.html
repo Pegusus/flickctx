@@ -1257,6 +1257,23 @@
         questionEl.focus();
       });
 
+      window.flickctx.onResultGuideStep((data) => {
+        const n = data?.step || 1;
+        const label = data?.label || "";
+        const head = data?.done
+          ? `Guide · done${label ? ` · ${label}` : ""}`
+          : `Guide · step ${n}${label ? ` · ${label}` : ""}`;
+        messages.push({
+          role: "assistant",
+          text: data?.note ? `**${head}**\n\n${data.note}` : `**${head}**`,
+        });
+        if (data?.hint) {
+          messages.push({ role: "system", text: data.hint });
+        }
+        renderChat();
+        setBusy(false);
+      });
+
       window.flickctx.onResultError((data) => {
         const idx = messages.map((m) => m.pending).lastIndexOf(true);
         const errMsg = {

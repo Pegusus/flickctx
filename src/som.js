@@ -14,7 +14,7 @@ function normalizeRef(ref) {
   return s.slice(0, 48);
 }
 
-function formatSomElements(elements, { limit = 12 } = {}) {
+function formatSomElements(elements, { limit = 40 } = {}) {
   const list = Array.isArray(elements) ? elements : [];
   if (!list.length) return "";
   const lines = ["Set-of-Marks (prefer `ref` in flickctx-guide over raw selectors):"];
