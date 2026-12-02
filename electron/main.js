@@ -14,6 +14,7 @@ const {
   dialog,
 } = require("electron");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const { loadConfig, saveConfig, pickConfigPatch } = require("../src/config");
@@ -21,7 +22,15 @@ const { explainSelection } = require("../src/explain");
 const { captureFullScreenPng, tmpPng } = require("../src/capture");
 const { detectFrontmost } = require("../src/frontmost");
 const { toScreenHighlights } = require("../src/highlights");
-const { listAgentSessions, sendToAgentSession } = require("../src/sessions");
+const {
+  listAgentSessions,
+  sendToAgentSession,
+  loadSessionHistory,
+} = require("../src/sessions");
+const {
+  resolveScreenshotDir,
+  startScreenshotWatch,
+} = require("../src/screenshotWatch");
 const {
   isGuideIntent,
   buildGuideStartPrompt,
@@ -79,10 +88,19 @@ const browserBridge = createBrowserBridge();
 let lastBrowserContext = null;
 /** Latest desktop a11y snapshot for non-browser marks */
 let lastDesktopA11y = null;
+/** @type {{ stop: () => void } | null} */
+let screenshotWatchHandle = null;
 
-function resolveInitialRoute(config) {
+function resolveInitialRoute(config, catalog) {
+  const cat = catalog || {
+    sessions: [],
+    claudeAvailable: false,
+    opencodeAvailable: false,
+  };
+  const sessions = cat.sessions || [];
+
   if (
-    config.rememberSessionRoute &&
+    config.rememberSessionRoute !== false &&
     config.preferredSession &&
     config.preferredSession.provider &&
     config.preferredSession.provider !== "ask"
@@ -95,6 +113,41 @@ function resolveInitialRoute(config) {
       };
     }
     return { ...config.preferredSession };
+  }
+
+  let picked = null;
+  const pr = config.preferredRoute;
+  if (sessions.length > 0) {
+    if (pr === "claude" || pr === "opencode") {
+      picked = sessions.find((s) => s.provider === pr) || sessions[0];
+    } else {
+      picked = sessions[0];
+    }
+  } else if (cat.claudeAvailable || cat.opencodeAvailable) {
+    const provider =
+      cat.opencodeAvailable && cat.claudeAvailable
+        ? "opencode"
+        : cat.opencodeAvailable
+          ? "opencode"
+          : "claude";
+    const label = provider === "claude" ? "Claude Code" : "OpenCode";
+    picked = {
+      provider,
+      id: "new",
+      isNew: true,
+      title: `New ${label} session`,
+      directory: config.projectPath || process.cwd(),
+    };
+  }
+
+  if (picked) {
+    const route = { ...picked };
+    saveConfig({
+      preferredSession: route,
+      preferredRoute: route.provider,
+      rememberSessionRoute: true,
+    });
+    return route;
   }
   return null;
 }
@@ -262,6 +315,7 @@ function createOverlayForDisplay(display) {
     }
   }
   win.loadFile(path.join(__dirname, "overlay.html"));
+  protectFromCapture(win);
   return win;
 }
 
@@ -278,7 +332,8 @@ function createOverlays() {
   return overlayWindows;
 }
 
-const LAUNCHER_EXPANDED = { width: 520, height: 44 };
+const PANEL_WIDTH = 520;
+const LAUNCHER_EXPANDED = { width: PANEL_WIDTH, height: 44 };
 const LAUNCHER_COLLAPSED = { width: 118, height: 36 };
 let launcherExpanded = false;
 /** Remember chat visibility across a Mark gesture so cancel can restore it. */
@@ -443,6 +498,31 @@ function pinAcrossSpaces(win) {
   }
 }
 
+function protectFromCapture(win) {
+  try {
+    win.setContentProtection(true);
+  } catch {
+    /* ignore */
+  }
+}
+
+function hideFlickctxChrome() {
+  hideTrayMenu();
+  if (launcherWindow && !launcherWindow.isDestroyed()) {
+    launcherWindow.hide();
+  }
+  if (resultWindow && !resultWindow.isDestroyed()) {
+    resultWindow.hide();
+  }
+  if (
+    highlightWindow &&
+    !highlightWindow.isDestroyed() &&
+    highlightWindow.isVisible()
+  ) {
+    highlightWindow.hide();
+  }
+}
+
 function launcherBounds(expanded = launcherExpanded) {
   const area = primaryWorkArea();
   const size = expanded ? LAUNCHER_EXPANDED : LAUNCHER_COLLAPSED;
@@ -457,7 +537,7 @@ function launcherBounds(expanded = launcherExpanded) {
 function placeResultWindow(win) {
   if (!win || win.isDestroyed()) return;
   const area = primaryWorkArea();
-  const width = Math.min(460, Math.max(360, win.getBounds().width || 460));
+  const width = PANEL_WIDTH;
   const height = Math.min(620, Math.max(420, win.getBounds().height || 620));
   const launcherVisible =
     launcherWindow && !launcherWindow.isDestroyed() && launcherWindow.isVisible();
@@ -504,12 +584,14 @@ function showLauncherBar() {
 }
 
 function createResultWindow() {
-  const width = 460;
+  const width = PANEL_WIDTH;
   const height = 620;
   const area = primaryWorkArea();
   const win = new BrowserWindow({
     width,
     height,
+    minWidth: PANEL_WIDTH,
+    maxWidth: PANEL_WIDTH,
     x: area.x + area.width - width - 16,
     y: area.y + 12 + LAUNCHER_COLLAPSED.height + 10,
     frame: false,
@@ -542,6 +624,7 @@ function createResultWindow() {
   win.on("show", () => pinAcrossSpaces(win));
   win.on("focus", () => pinAcrossSpaces(win));
   win.loadFile(path.join(__dirname, "result.html"));
+  protectFromCapture(win);
   return win;
 }
 
@@ -584,93 +667,159 @@ function createLauncher() {
   win.webContents.on("did-finish-load", () => {
     win.webContents.send("launcher:mode", "collapsed");
   });
+  protectFromCapture(win);
   return win;
+}
+
+async function ingestScreenshotPath(imagePath, opts = {}) {
+  const fm = opts.fm ?? null;
+  const pt = screen.getCursorScreenPoint();
+  const display = opts.display || screen.getDisplayNearestPoint(pt);
+
+  if (lastContextImagePath && lastContextImagePath !== imagePath) {
+    try {
+      fs.unlinkSync(lastContextImagePath);
+    } catch {
+      /* ignore */
+    }
+  }
+  lastContextImagePath = null;
+  lastImagePath = imagePath;
+  lastFrontmost = fm;
+  conversationHistory = [];
+  clearHighlights();
+  lastHighlightPayload = null;
+  lastMarkMeta = {
+    displayId: display.id,
+    screenRect: {
+      x: display.bounds.x,
+      y: display.bounds.y,
+      width: display.bounds.width,
+      height: display.bounds.height,
+    },
+    displayBounds: { ...display.bounds },
+    captureMode: "screenshot",
+  };
+  const config = loadConfig();
+  const sessionCatalog = loadSessionCatalog();
+  activeRoute = resolveInitialRoute(config, sessionCatalog);
+  const picker = sessionPickerPayload(sessionCatalog, loadConfig());
+  const win = showResultWindow();
+  const img = nativeImage.createFromPath(imagePath);
+  const size = img.getSize();
+  let bytes = 0;
+  try {
+    bytes = fs.statSync(imagePath).size;
+  } catch {
+    bytes = 0;
+  }
+  const hintBits = ["screenshot"];
+  if (fm?.appName) hintBits.push(fm.appName);
+  if (fm?.url) {
+    try {
+      hintBits.push(new URL(fm.url).hostname);
+    } catch {
+      hintBits.push(String(fm.url).slice(0, 48));
+    }
+  }
+  win.webContents.send("result:ready-ask", {
+    imagePath,
+    previewDataUrl: imagePreviewDataUrl(imagePath),
+    width: size.width,
+    height: size.height,
+    bytes,
+    projectPath: config.projectPath,
+    frontmostLabel: hintBits.join(" · "),
+    hasContextImage: false,
+    captureMode: "screenshot",
+    route: activeRoute,
+    needsRoutePick: !activeRoute,
+    sessions: picker.sessions,
+    byProvider: picker.byProvider,
+    sessionMeta: picker.sessionMeta,
+  });
+}
+
+async function ingestSystemScreenshot(srcPath) {
+  if (busy) return;
+  busy = true;
+  hideFlickctxChrome();
+  try {
+    await new Promise((r) => setTimeout(r, 160));
+    const pt = screen.getCursorScreenPoint();
+    const display = screen.getDisplayNearestPoint(pt);
+    let dest = null;
+    try {
+      const captured = await captureDisplayPng(display);
+      if (
+        captured &&
+        fs.existsSync(captured) &&
+        fs.statSync(captured).size > 0
+      ) {
+        dest = captured;
+      }
+    } catch (err) {
+      console.warn("clean re-capture failed:", err.message || err);
+    }
+    if (!dest) {
+      const ext = path.extname(srcPath) || ".png";
+      dest = path.join(
+        os.tmpdir(),
+        `flickctx-shot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`
+      );
+      fs.copyFileSync(srcPath, dest);
+    }
+    let fm = null;
+    try {
+      fm = detectFrontmost();
+    } catch {
+      fm = null;
+    }
+    await ingestScreenshotPath(dest, { fm, display });
+  } catch (err) {
+    console.warn("system screenshot ingest:", err.message || err);
+  } finally {
+    busy = false;
+    showLauncherBar();
+  }
+}
+
+function startSystemScreenshotWatcher() {
+  stopSystemScreenshotWatcher();
+  const config = loadConfig();
+  if (process.platform !== "darwin") return;
+  if (config.watchSystemScreenshots === false) return;
+  const dir = resolveScreenshotDir();
+  screenshotWatchHandle = startScreenshotWatch(dir, (p) => {
+    ingestSystemScreenshot(p);
+  });
+  console.log(`Watching macOS screenshots in ${dir} (⌘⇧3 / ⌘⇧4)`);
+}
+
+function stopSystemScreenshotWatcher() {
+  if (screenshotWatchHandle) {
+    screenshotWatchHandle.stop();
+    screenshotWatchHandle = null;
+  }
 }
 
 async function captureScreenshotIntoFlickctx() {
   if (busy) return;
   ensureMacScreenPermission();
   busy = true;
-  hideTrayMenu();
+  hideFlickctxChrome();
   let fm = null;
   try {
     fm = detectFrontmost();
   } catch {
     fm = null;
   }
-  if (launcherWindow && !launcherWindow.isDestroyed()) {
-    launcherWindow.hide();
-  }
-  if (resultWindow && !resultWindow.isDestroyed()) {
-    resultWindow.hide();
-  }
   try {
     await new Promise((r) => setTimeout(r, 140));
     const pt = screen.getCursorScreenPoint();
     const display = screen.getDisplayNearestPoint(pt);
     const full = await captureDisplayPng(display);
-    if (lastContextImagePath && lastContextImagePath !== full) {
-      try {
-        fs.unlinkSync(lastContextImagePath);
-      } catch {
-        /* ignore */
-      }
-    }
-    lastContextImagePath = null;
-    lastImagePath = full;
-    lastFrontmost = fm;
-    conversationHistory = [];
-    clearHighlights();
-    lastHighlightPayload = null;
-    lastMarkMeta = {
-      displayId: display.id,
-      screenRect: {
-        x: display.bounds.x,
-        y: display.bounds.y,
-        width: display.bounds.width,
-        height: display.bounds.height,
-      },
-      displayBounds: { ...display.bounds },
-      captureMode: "screenshot",
-    };
-    const config = loadConfig();
-    activeRoute = resolveInitialRoute(config);
-    const sessionCatalog = loadSessionCatalog();
-    const picker = sessionPickerPayload(sessionCatalog, config);
-    const win = showResultWindow();
-    const img = nativeImage.createFromPath(full);
-    const size = img.getSize();
-    let bytes = 0;
-    try {
-      bytes = fs.statSync(full).size;
-    } catch {
-      bytes = 0;
-    }
-    const hintBits = ["screenshot"];
-    if (fm?.appName) hintBits.push(fm.appName);
-    if (fm?.url) {
-      try {
-        hintBits.push(new URL(fm.url).hostname);
-      } catch {
-        hintBits.push(String(fm.url).slice(0, 48));
-      }
-    }
-    win.webContents.send("result:ready-ask", {
-      imagePath: full,
-      previewDataUrl: imagePreviewDataUrl(full),
-      width: size.width,
-      height: size.height,
-      bytes,
-      projectPath: config.projectPath,
-      frontmostLabel: hintBits.join(" · "),
-      hasContextImage: false,
-      captureMode: "screenshot",
-      route: activeRoute,
-      needsRoutePick: !activeRoute,
-      sessions: picker.sessions,
-      byProvider: picker.byProvider,
-      sessionMeta: picker.sessionMeta,
-    });
+    await ingestScreenshotPath(full, { fm, display });
   } catch (err) {
     const win = showResultWindow();
     win.webContents.send("result:error", {
@@ -929,6 +1078,7 @@ function createTrayMenuWindow() {
   }
   win.loadFile(path.join(__dirname, "tray-menu.html"));
   win.on("blur", () => hideTrayMenu());
+  protectFromCapture(win);
   return win;
 }
 
@@ -970,7 +1120,10 @@ function showTrayMenu() {
   const trayConfig = loadConfig();
   trayMenuWindow.webContents.send("tray:meta", {
     hotkey: formatHotkeyLabel(trayConfig.hotkey),
-    screenshotHotkey: formatHotkeyLabel(trayConfig.screenshotHotkey),
+    screenshotHotkey:
+      process.platform === "darwin" && trayConfig.watchSystemScreenshots !== false
+        ? "⌘⇧3 auto"
+        : "",
   });
   trayMenuWindow.show();
   pinAcrossSpaces(trayMenuWindow);
@@ -1035,6 +1188,7 @@ function createHighlightWindow(displayBounds) {
     }
   }
   win.loadFile(path.join(__dirname, "highlight.html"));
+  protectFromCapture(win);
   highlightWindow = win;
   return win;
 }
@@ -1736,6 +1890,19 @@ function registerIpc() {
     return loadSessionCatalog();
   });
 
+  ipcMain.handle("sessions:history", (_e, payload) => {
+    const p = payload && typeof payload === "object" ? { ...payload } : {};
+    const limit = p.limit;
+    const before = p.before;
+    delete p.limit;
+    delete p.before;
+    const routed = p.route || p.session;
+    delete p.route;
+    delete p.session;
+    const session = routed || (p.provider ? p : {});
+    return loadSessionHistory(session, { limit, before });
+  });
+
   ipcMain.handle("sessions:set-route", (_e, payload) => {
     const remember = payload?.remember !== false;
     if (!payload) {
@@ -1897,9 +2064,9 @@ function registerIpc() {
         displayBounds: { ...display.bounds },
       };
       const config = loadConfig();
-      activeRoute = resolveInitialRoute(config);
       const sessionCatalog = loadSessionCatalog();
-      const picker = sessionPickerPayload(sessionCatalog, config);
+      activeRoute = resolveInitialRoute(config, sessionCatalog);
+      const picker = sessionPickerPayload(sessionCatalog, loadConfig());
       const win = showResultWindow();
       const fm = lastFrontmost;
       const hintBits = [];
@@ -2151,8 +2318,7 @@ function buildTray() {
       click: () => showOverlay(),
     },
     {
-      label: "Screenshot → Flickctx",
-      accelerator: "CommandOrControl+Shift+S",
+      label: "Import display (Shot)",
       click: () => captureScreenshotIntoFlickctx(),
     },
     {
@@ -2240,8 +2406,7 @@ function buildDock() {
       Menu.buildFromTemplate([
         { label: "Mark region", click: () => showOverlay() },
         {
-          label: "Screenshot → Flickctx",
-          accelerator: "CommandOrControl+Shift+S",
+          label: "Import display (Shot)",
           click: () => captureScreenshotIntoFlickctx(),
         },
         { label: "Show Mark bar", click: () => setLauncherExpanded(true) },
@@ -2289,19 +2454,12 @@ function registerHotkey() {
   if (!ok) {
     console.error("Failed to register hotkey", config.hotkey);
   }
-  const shotKey = config.screenshotHotkey;
-  if (shotKey) {
-    const okShot = globalShortcut.register(shotKey, () =>
-      captureScreenshotIntoFlickctx()
-    );
-    if (!okShot) {
-      console.error("Failed to register screenshot hotkey", shotKey);
-    }
-  }
   if (ok) {
-    console.log(
-      `Flickctx ready — press ${config.hotkey} to mark, ${shotKey || "Screenshot hotkey"} for full display`
-    );
+    const shotNote =
+      process.platform === "darwin" && config.watchSystemScreenshots !== false
+        ? "macOS ⌘⇧3/⌘⇧4 screenshots auto-import"
+        : "Import display (Shot) from tray or Mark bar";
+    console.log(`Flickctx ready — press ${config.hotkey} to mark. ${shotNote}`);
   }
 }
 
@@ -2318,10 +2476,12 @@ if (!gotLock) {
     // and hiding Dock left users with no visible Flickctx UI at all.
     buildDock();
     registerHotkey();
+    startSystemScreenshotWatcher();
     trayMenuWindow = createTrayMenuWindow();
     resultWindow = createResultWindow();
     // Always-on Mark bar + menu-bar “Flickctx” title.
-    activeRoute = resolveInitialRoute(loadConfig());
+    const bootConfig = loadConfig();
+    activeRoute = resolveInitialRoute(bootConfig, loadSessionCatalog());
     showLauncherBar();
     broadcastLauncherRoute();
     try {
@@ -2349,11 +2509,12 @@ if (!gotLock) {
       /* permission may still be pending */
     }
     console.log(
-      "Flickctx ready — look top-right menu bar for “Flickctx”, or the Mark bar under it. ⌘⇧F to mark, ⌘⇧S for screenshot."
+      "Flickctx ready — look top-right menu bar for “Flickctx”, or the Mark bar under it. ⌘⇧F to mark; ⌘⇧3/⌘⇧4 screenshots auto-import."
     );
   });
 
   app.on("will-quit", () => {
+    stopSystemScreenshotWatcher();
     globalShortcut.unregisterAll();
     browserBridge.stop().catch(() => {});
   });

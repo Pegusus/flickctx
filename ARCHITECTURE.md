@@ -17,7 +17,7 @@ Electron main process
 
 | Step | What happens |
 |------|----------------|
-| Discover | Mark bar (all Spaces) + menu-bar **Flickctx** + hotkey `⌘⇧F` / `Ctrl+Shift+F` |
+| Discover | Mark bar (all Spaces) + menu-bar **Flickctx** + hotkey `⌘⇧F` / `Ctrl+Shift+F`; on macOS, `⌘⇧3`/`⌘⇧4` saves are watched (`src/screenshotWatch.js`) |
 | Route | Pick **Claude Code** or **OpenCode**, then a saved session or **+ New**. Remembered until you change it |
 | Mark | Per-display overlay; freehand stroke → bounding box |
 | Capture | Screenshot of that display, crop to the mark; keep full display as secondary context |
@@ -98,5 +98,5 @@ Load unpacked: Chrome → Extensions → Developer mode → Load unpacked → `e
 - `src/browserBridge.js` / `extension/` — optional browser channel + SoM
 - `src/som.js` / `src/desktopA11y.js` — grounding formatters
 - `src/guide.js` / `electron/guide.html` — Guide mode (intent-gated badges)
-- `src/capture.js` / `src/image.js` / `src/frontmost.js` — capture pipeline
+- `src/capture.js` / `src/image.js` / `src/frontmost.js` / `src/screenshotWatch.js` — capture pipeline + macOS screenshot folder watch
 - `site/` — marketing landing (Vercel)

@@ -3,23 +3,29 @@
   <head>
     <meta charset="UTF-8" />
     <title>Flickctx</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <style>
       html,
       body {
         margin: 0;
         background: transparent;
         overflow: hidden;
-        font-family: -apple-system, "SF Pro Text", "IBM Plex Sans", sans-serif;
-        color: #f2f4f8;
+        font-family: "Outfit", -apple-system, "Segoe UI", sans-serif;
+        color: #e8eaef;
         user-select: none;
       }
       #menu {
         margin: 4px;
         padding: 6px;
         border-radius: 12px;
-        background: rgba(28, 30, 36, 0.92);
+        background: rgba(24, 27, 34, 0.97);
         border: 1px solid rgba(255, 255, 255, 0.1);
-        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
         backdrop-filter: blur(18px);
         -webkit-backdrop-filter: blur(18px);
       }
@@ -40,7 +46,7 @@
         cursor: pointer;
       }
       .item:hover {
-        background: rgba(94, 234, 212, 0.16);
+        background: rgba(232, 93, 4, 0.14);
       }
       .item .kbd {
         font-size: 11px;
@@ -52,13 +58,13 @@
         background: rgba(255, 255, 255, 0.08);
       }
       .danger:hover {
-        background: rgba(248, 113, 113, 0.16);
+        background: rgba(225, 29, 72, 0.1);
       }
       .brand {
         padding: 6px 10px 8px;
         font-size: 11px;
         letter-spacing: 0.04em;
-        color: #5eead4;
+        color: #e85d04;
         font-weight: 650;
       }
     </style>
@@ -71,8 +77,8 @@
         <span class="kbd" id="hotkey">⌘⇧F</span>
       </button>
       <button class="item" data-action="screenshot" type="button">
-        <span>Screenshot → Flickctx</span>
-        <span class="kbd" id="shotHotkey">⌘⇧S</span>
+        <span>Import display (Shot)</span>
+        <span class="kbd" id="shotHotkey">⌘⇧3 auto</span>
       </button>
       <button class="item" data-action="chat" type="button">
         <span>Open chat</span>

@@ -16,22 +16,22 @@
       #${LAYER_ID} { position: fixed; inset: 0; pointer-events: none; z-index: 2147483646; }
       #${BADGE_LAYER_ID} { position: fixed; inset: 0; pointer-events: none; z-index: 2147483645; }
       .flickctx-hl {
-        position: fixed; border: 2px solid #2ec4a8; border-radius: 6px;
-        box-shadow: 0 0 0 1px rgba(0,0,0,.35), 0 0 16px rgba(46,196,168,.45);
-        background: rgba(46,196,168,.12); pointer-events: none;
+        position: fixed; border: 2px solid #e85d04; border-radius: 6px;
+        box-shadow: 0 0 0 1px rgba(0,0,0,.35), 0 0 16px rgba(232, 93, 4,.45);
+        background: rgba(232, 93, 4,.12); pointer-events: none;
       }
       .flickctx-hl-label {
         position: absolute; left: 0; top: -26px; max-width: 260px;
         padding: 3px 8px; border-radius: 6px; font: 500 12px/1.3 system-ui,sans-serif;
-        background: rgba(16,18,20,.94); color: #e8f8f4;
-        border: 1px solid rgba(46,196,168,.45); white-space: nowrap;
+        background: rgba(24, 27, 34,.94); color: #e8eaef;
+        border: 1px solid rgba(232, 93, 4,.45); white-space: nowrap;
         overflow: hidden; text-overflow: ellipsis;
       }
       .flickctx-som-badge {
         position: fixed; min-width: 22px; height: 22px; padding: 0 5px;
         border-radius: 6px; font: 700 11px/22px system-ui,sans-serif;
         text-align: center; color: #0a0c0e;
-        background: #2ec4a8; border: 1px solid rgba(0,0,0,.35);
+        background: #e85d04; border: 1px solid rgba(0,0,0,.35);
         box-shadow: 0 2px 8px rgba(0,0,0,.35); pointer-events: none;
       }
     `;

@@ -3,6 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <title>Flickctx guide</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <style>
       html,
       body {
@@ -11,7 +17,7 @@
         height: 100%;
         overflow: hidden;
         background: transparent;
-        font-family: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+        font-family: "Outfit", "Segoe UI", system-ui, sans-serif;
         user-select: none;
       }
       #layer {
@@ -21,12 +27,12 @@
       }
       .box {
         position: absolute;
-        border: 2.5px solid #2ec4a8;
+        border: 2.5px solid #e85d04;
         border-radius: 8px;
         box-shadow:
           0 0 0 1px rgba(0, 0, 0, 0.35),
-          0 0 22px rgba(46, 196, 168, 0.5);
-        background: rgba(46, 196, 168, 0.12);
+          0 0 22px rgba(232, 93, 4, 0.5);
+        background: rgba(232, 93, 4, 0.12);
         animation: pop 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
       }
       .pointer {
@@ -46,14 +52,14 @@
         max-width: 280px;
         padding: 5px 9px;
         border-radius: 6px;
-        background: rgba(16, 18, 20, 0.94);
-        color: #e8f8f4;
+        background: rgba(24, 27, 34, 0.94);
+        color: #e8eaef;
         font-size: 12px;
         font-weight: 500;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-        border: 1px solid rgba(46, 196, 168, 0.45);
+        border: 1px solid rgba(232, 93, 4, 0.45);
       }
       #chrome {
         position: fixed;
@@ -65,8 +71,8 @@
         gap: 10px;
         padding: 10px 12px 10px 14px;
         border-radius: 12px;
-        background: rgba(16, 18, 20, 0.94);
-        border: 1px solid rgba(46, 196, 168, 0.4);
+        background: rgba(24, 27, 34, 0.94);
+        border: 1px solid rgba(232, 93, 4, 0.4);
         color: #e8f0ee;
         box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
         pointer-events: auto;
@@ -85,7 +91,7 @@
         text-overflow: ellipsis;
       }
       #chrome .meta strong {
-        color: #e8f8f4;
+        color: #e8eaef;
         font-weight: 600;
       }
       #chrome button {
@@ -98,8 +104,8 @@
         cursor: pointer;
       }
       #nextBtn {
-        background: #2ec4a8;
-        color: #0b1210;
+        background: #e85d04;
+        color: #fff;
       }
       #exitBtn {
         background: transparent;
@@ -113,10 +119,10 @@
         transform: translateX(-50%);
         padding: 7px 12px;
         border-radius: 999px;
-        background: rgba(16, 18, 20, 0.92);
+        background: rgba(24, 27, 34, 0.92);
         color: #dce8e4;
         font-size: 12px;
-        border: 1px solid rgba(46, 196, 168, 0.35);
+        border: 1px solid rgba(232, 93, 4, 0.35);
         opacity: 0;
         pointer-events: none;
         transition: opacity 0.2s ease;
@@ -162,7 +168,7 @@
       const exitBtn = document.getElementById("exitBtn");
 
       const POINTER_SVG =
-        '<svg class="pointer" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="#2ec4a8" stroke="#0b1210" stroke-width="1.2" d="M4 3.5 L4 18.5 L9.2 14.2 L12.8 21.5 L15.2 20.3 L11.5 13.2 L18 13.2 Z"/></svg>';
+        '<svg class="pointer" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="#e85d04" stroke="#0b1210" stroke-width="1.2" d="M4 3.5 L4 18.5 L9.2 14.2 L12.8 21.5 L15.2 20.3 L11.5 13.2 L18 13.2 Z"/></svg>';
 
       function setIgnore(ignore) {
         if (window.flickctx.setGuideIgnoreMouse) {

@@ -237,7 +237,7 @@ async function tick() {
       await handleCommand(cmd);
     }
     await chrome.action.setBadgeText({ text: "on" });
-    await chrome.action.setBadgeBackgroundColor({ color: "#0f766e" });
+    await chrome.action.setBadgeBackgroundColor({ color: "#c2410c" });
   } catch {
     try {
       await chrome.action.setBadgeText({ text: "off" });
