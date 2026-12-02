@@ -21,7 +21,7 @@ npm start
 OpenCode routes use **your** OpenCode settings (`~/.config/opencode/opencode.json` or project `opencode.json`) — e.g. `"model": "github-copilot/gpt-4.1"`. Flickctx passes that as `--model` so headless runs don’t fall back to OpenCode Go free quota.
 
 
-1. Use the **Mark bar** (all Spaces) or menu-bar **Flickctx**:
+1. Use the small **Flickctx widget** (all Spaces; click it for chat + Mark/Shot/Route) or menu-bar **Flickctx**:
    - **Mark** (freehand region): ⌘⇧F / Ctrl+Shift+F
    - **Shot** (full display under cursor) or **⌘⇧3** / **⌘⇧4** — macOS screenshots in your save folder auto-import into Flickctx while it runs (Flickctx’s own bar, chat, tray menu, and highlights are hidden and the display is re-captured so they don’t appear in the shot)
 2. **Route** → Claude Code / OpenCode → session or **+ New**, then **Mark** / **Shot** / **Chat**.

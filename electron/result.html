@@ -57,14 +57,14 @@
       #actions {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 6px;
         -webkit-app-region: no-drag;
       }
       #routeStatus {
         font-size: 11px;
         font-weight: 500;
         color: var(--muted);
-        max-width: 220px;
+        max-width: 110px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -86,6 +86,20 @@
       }
       button:hover {
         border-color: rgba(232, 93, 4, 0.45);
+      }
+      button.nav {
+        border-color: rgba(232, 93, 4, 0.35);
+        background: rgba(232, 93, 4, 0.12);
+        color: #ff9a5c;
+      }
+      button.icon {
+        color: var(--muted);
+        padding: 4px 8px;
+        line-height: 1;
+      }
+      button.icon.danger:hover {
+        border-color: rgba(225, 29, 72, 0.45);
+        color: #e11d48;
       }
       button.primary {
         background: var(--accent);
@@ -445,7 +459,11 @@
       <div id="brand">Flick<span>ctx</span></div>
       <div id="actions">
         <span id="routeStatus" class="hidden" aria-live="polite"></span>
-        <button id="close" title="Hide chat">Close</button>
+        <button id="markBtn" class="nav" title="Mark a screen region">Mark</button>
+        <button id="shotBtn" class="nav" title="Import display (Shot)">Shot</button>
+        <button id="routeBtn" class="nav" title="Pick Claude Code / OpenCode session">Route</button>
+        <button id="close" class="icon" title="Collapse to widget">–</button>
+        <button id="quitBtn" class="icon danger" title="Quit Flickctx">Quit</button>
       </div>
     </div>
     <div id="meta">Mark a region, then keep chatting about it.</div>
@@ -1182,6 +1200,13 @@
 
       document.getElementById("close").onclick = () =>
         window.flickctx.closeResult();
+      document.getElementById("markBtn").onclick = () => window.flickctx.mark();
+      document.getElementById("shotBtn").onclick = () =>
+        window.flickctx.screenshot();
+      document.getElementById("routeBtn").onclick = () =>
+        window.flickctx.openRouteMenu();
+      document.getElementById("quitBtn").onclick = () =>
+        window.flickctx.quitApp();
       document.getElementById("clear").onclick = () => {
         if (busy) return;
         messages = pendingImagePath

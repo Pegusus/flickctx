@@ -58,7 +58,7 @@ app.setName("Flickctx");
 let tray = null;
 let overlayWindows = []; // one per display — required for multi-monitor + macOS Spaces
 let resultWindow = null;
-let launcherWindow = null; // Mark bar (pinned across Spaces); tray is the menu-bar twin
+let launcherWindow = null; // small widget (pinned across Spaces); opens the single chat tile
 let trayMenuWindow = null;
 let highlightWindow = null;
 let busy = false;
@@ -333,9 +333,7 @@ function createOverlays() {
 }
 
 const PANEL_WIDTH = 520;
-const LAUNCHER_EXPANDED = { width: PANEL_WIDTH, height: 44 };
-const LAUNCHER_COLLAPSED = { width: 118, height: 36 };
-let launcherExpanded = false;
+const LAUNCHER_CHIP = { width: 118, height: 36 };
 /** Remember chat visibility across a Mark gesture so cancel can restore it. */
 let resultOpenBeforeMark = false;
 
@@ -465,7 +463,14 @@ function openLauncherRouteMenu() {
     },
   ]);
 
-  if (launcherWindow && !launcherWindow.isDestroyed()) {
+  if (resultWindow && !resultWindow.isDestroyed() && resultWindow.isVisible()) {
+    const b = resultWindow.getBounds();
+    menu.popup({
+      window: resultWindow,
+      x: Math.max(8, b.width - 240),
+      y: 52,
+    });
+  } else if (launcherWindow && !launcherWindow.isDestroyed()) {
     const b = launcherWindow.getBounds();
     menu.popup({
       window: launcherWindow,
@@ -523,13 +528,12 @@ function hideFlickctxChrome() {
   }
 }
 
-function launcherBounds(expanded = launcherExpanded) {
+function launcherBounds() {
   const area = primaryWorkArea();
-  const size = expanded ? LAUNCHER_EXPANDED : LAUNCHER_COLLAPSED;
   return {
-    width: size.width,
-    height: size.height,
-    x: area.x + area.width - size.width - 16,
+    width: LAUNCHER_CHIP.width,
+    height: LAUNCHER_CHIP.height,
+    x: area.x + area.width - LAUNCHER_CHIP.width - 16,
     y: area.y + 12,
   };
 }
@@ -539,36 +543,12 @@ function placeResultWindow(win) {
   const area = primaryWorkArea();
   const width = PANEL_WIDTH;
   const height = Math.min(620, Math.max(420, win.getBounds().height || 620));
-  const launcherVisible =
-    launcherWindow && !launcherWindow.isDestroyed() && launcherWindow.isVisible();
-  const launcherH = launcherVisible
-    ? launcherExpanded
-      ? LAUNCHER_EXPANDED.height
-      : LAUNCHER_COLLAPSED.height
-    : 0;
   win.setBounds({
     width,
     height,
     x: area.x + area.width - width - 16,
-    y: area.y + 16 + (launcherH ? launcherH + 10 : 0),
+    y: area.y + 12,
   });
-}
-
-function setLauncherExpanded(expanded) {
-  launcherExpanded = Boolean(expanded);
-  if (!launcherWindow || launcherWindow.isDestroyed()) return;
-  launcherWindow.setBounds(launcherBounds(launcherExpanded));
-  launcherWindow.showInactive();
-  pinAcrossSpaces(launcherWindow);
-  launcherWindow.webContents.send(
-    "launcher:mode",
-    launcherExpanded ? "expanded" : "collapsed"
-  );
-  broadcastLauncherRoute();
-  if (resultWindow && !resultWindow.isDestroyed() && resultWindow.isVisible()) {
-    placeResultWindow(resultWindow);
-    pinAcrossSpaces(resultWindow);
-  }
 }
 
 function ensureLauncher() {
@@ -578,9 +558,17 @@ function ensureLauncher() {
   return launcherWindow;
 }
 
-function showLauncherBar() {
-  ensureLauncher();
-  setLauncherExpanded(true);
+/** Small always-on widget; hidden while the single chat tile is open. */
+function showLauncherChip() {
+  const win = ensureLauncher();
+  if (resultWindow && !resultWindow.isDestroyed() && resultWindow.isVisible()) {
+    win.hide();
+    return;
+  }
+  win.setBounds(launcherBounds());
+  win.showInactive();
+  pinAcrossSpaces(win);
+  broadcastLauncherRoute();
 }
 
 function createResultWindow() {
@@ -593,7 +581,7 @@ function createResultWindow() {
     minWidth: PANEL_WIDTH,
     maxWidth: PANEL_WIDTH,
     x: area.x + area.width - width - 16,
-    y: area.y + 12 + LAUNCHER_COLLAPSED.height + 10,
+    y: area.y + 12,
     frame: false,
     transparent: false,
     resizable: true,
@@ -629,7 +617,7 @@ function createResultWindow() {
 }
 
 function createLauncher() {
-  const bounds = launcherBounds(false);
+  const bounds = launcherBounds();
   const win = new BrowserWindow({
     ...bounds,
     frame: false,
@@ -664,9 +652,7 @@ function createLauncher() {
   win.on("show", () => pinAcrossSpaces(win));
   win.on("focus", () => pinAcrossSpaces(win));
   win.loadFile(path.join(__dirname, "launcher.html"));
-  win.webContents.on("did-finish-load", () => {
-    win.webContents.send("launcher:mode", "collapsed");
-  });
+  win.webContents.on("did-finish-load", () => broadcastLauncherRoute());
   protectFromCapture(win);
   return win;
 }
@@ -780,7 +766,7 @@ async function ingestSystemScreenshot(srcPath) {
     console.warn("system screenshot ingest:", err.message || err);
   } finally {
     busy = false;
-    showLauncherBar();
+    showLauncherChip();
   }
 }
 
@@ -827,7 +813,7 @@ async function captureScreenshotIntoFlickctx() {
     });
   } finally {
     busy = false;
-    showLauncherBar();
+    showLauncherChip();
   }
 }
 
@@ -878,7 +864,7 @@ function showOverlay() {
 function hideOverlay() {
   destroyOverlays();
   // Always bring the Mark UI back — previously it stayed hidden forever.
-  showLauncherBar();
+  showLauncherChip();
   if (resultOpenBeforeMark) {
     resultOpenBeforeMark = false;
     showResultWindow();
@@ -1037,11 +1023,13 @@ function showResultWindow() {
   win.focus();
   // Focus can clear “join all Spaces” — pin again after becoming key.
   pinAcrossSpaces(win);
+  if (launcherWindow && !launcherWindow.isDestroyed()) launcherWindow.hide();
   return win;
 }
 
 function hideResultWindow() {
   if (resultWindow && !resultWindow.isDestroyed()) resultWindow.hide();
+  showLauncherChip();
 }
 
 function createTrayMenuWindow() {
@@ -2116,10 +2104,6 @@ function registerIpc() {
     }
   });
 
-  ipcMain.on("launcher:set-expanded", (_e, expanded) => {
-    setLauncherExpanded(Boolean(expanded));
-  });
-
   ipcMain.on("launcher:open-route-menu", () => {
     openLauncherRouteMenu();
   });
@@ -2322,8 +2306,8 @@ function buildTray() {
       click: () => captureScreenshotIntoFlickctx(),
     },
     {
-      label: "Show Mark bar",
-      click: () => showLauncherBar(),
+      label: "Collapse to widget",
+      click: () => hideResultWindow(),
     },
     {
       label: "Open chat",
@@ -2409,7 +2393,7 @@ function buildDock() {
           label: "Import display (Shot)",
           click: () => captureScreenshotIntoFlickctx(),
         },
-        { label: "Show Mark bar", click: () => setLauncherExpanded(true) },
+        { label: "Collapse to widget", click: () => hideResultWindow() },
         { label: "Open chat", click: () => showResultWindow() },
         { type: "separator" },
         {
@@ -2458,7 +2442,7 @@ function registerHotkey() {
     const shotNote =
       process.platform === "darwin" && config.watchSystemScreenshots !== false
         ? "macOS ⌘⇧3/⌘⇧4 screenshots auto-import"
-        : "Import display (Shot) from tray or Mark bar";
+        : "Import display (Shot) from tray or the Flickctx widget";
     console.log(`Flickctx ready — press ${config.hotkey} to mark. ${shotNote}`);
   }
 }
@@ -2479,10 +2463,10 @@ if (!gotLock) {
     startSystemScreenshotWatcher();
     trayMenuWindow = createTrayMenuWindow();
     resultWindow = createResultWindow();
-    // Always-on Mark bar + menu-bar “Flickctx” title.
+    // Small always-on widget + menu-bar “Flickctx” title.
     const bootConfig = loadConfig();
     activeRoute = resolveInitialRoute(bootConfig, loadSessionCatalog());
-    showLauncherBar();
+    showLauncherChip();
     broadcastLauncherRoute();
     try {
       const port = await browserBridge.start();
@@ -2492,7 +2476,7 @@ if (!gotLock) {
     }
     screen.on("display-metrics-changed", () => {
       if (launcherWindow && !launcherWindow.isDestroyed()) {
-        setLauncherExpanded(launcherExpanded);
+        showLauncherChip();
       }
       if (resultWindow && !resultWindow.isDestroyed() && resultWindow.isVisible()) {
         placeResultWindow(resultWindow);
@@ -2509,7 +2493,7 @@ if (!gotLock) {
       /* permission may still be pending */
     }
     console.log(
-      "Flickctx ready — look top-right menu bar for “Flickctx”, or the Mark bar under it. ⌘⇧F to mark; ⌘⇧3/⌘⇧4 screenshots auto-import."
+      "Flickctx ready — look top-right menu bar for “Flickctx”, or the small widget under it. ⌘⇧F to mark; ⌘⇧3/⌘⇧4 screenshots auto-import."
     );
   });
 
