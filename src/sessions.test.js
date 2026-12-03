@@ -190,6 +190,70 @@ assert.strictEqual(newSess.total, 0);
   assert.strictEqual(older.messages[older.messages.length - 1].text, "history-msg-7");
 }
 
+// Full-length text, large transcripts (newest at the tail), merged assistant steps
+{
+  const bigFile = path.join(projectDir, "big-session.jsonl");
+  const longText = `${"Line one of a long answer. ".repeat(30)}\n\n- bullet a\n- bullet b\n\n\`\`\`js\nconst x = 1;\n\`\`\``;
+  const filler = "x".repeat(4000);
+  const lines = [];
+  for (let i = 0; i < 700; i++) {
+    lines.push(
+      JSON.stringify({
+        type: "user",
+        sessionId: "big-session",
+        message: { content: `old-question-${i} ${filler}` },
+      })
+    );
+  }
+  lines.push(
+    JSON.stringify({
+      type: "user",
+      sessionId: "big-session",
+      message: { content: "LATEST question about checkout" },
+    }),
+    JSON.stringify({
+      type: "user",
+      sessionId: "big-session",
+      isSidechain: true,
+      message: { content: "sidechain noise" },
+    }),
+    JSON.stringify({
+      type: "user",
+      sessionId: "big-session",
+      message: { content: [{ type: "tool_result", content: "tool output" }] },
+    }),
+    JSON.stringify({
+      type: "assistant",
+      sessionId: "big-session",
+      message: { content: [{ type: "text", text: "First part." }, { type: "tool_use", name: "Read" }] },
+    }),
+    JSON.stringify({
+      type: "assistant",
+      sessionId: "big-session",
+      message: { content: [{ type: "text", text: longText }] },
+    })
+  );
+  fs.writeFileSync(bigFile, lines.join("\n") + "\n");
+  assert.ok(fs.statSync(bigFile).size > 2_600_000);
+  delete require.cache[require.resolve("./sessions")];
+  const page = require("./sessions").loadSessionHistory(
+    { provider: "claude", id: "big-session", sessionFile: bigFile },
+    { limit: 12 }
+  );
+  const last = page.messages[page.messages.length - 1];
+  assert.strictEqual(last.role, "assistant");
+  assert.ok(last.text.includes("First part."), "assistant steps merged");
+  assert.ok(last.text.includes("const x = 1;"), "full text with code kept");
+  assert.ok(last.text.includes("\n- bullet a"), "newlines preserved");
+  assert.ok(last.text.length > 600, "not truncated to a title");
+  assert.ok(
+    page.messages.some((m) => m.text === "LATEST question about checkout"),
+    "tail of big transcript is loaded"
+  );
+  assert.ok(!page.messages.some((m) => /sidechain noise|tool output/.test(m.text)));
+  assert.ok(page.hasMore);
+}
+
 const listed = listAgentSessions({ limit: 10 });
 assert.ok(listed.sessions.some((s) => s.id === "abc123def"));
 assert.ok(listed.byProvider.claude.some((s) => s.id === "abc123def"));

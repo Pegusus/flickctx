@@ -373,11 +373,38 @@
         margin-top: 8px;
       }
       #composer-actions button {
-        flex: 1 1 calc(33% - 8px);
-        min-width: 88px;
+        flex: 0 0 auto;
       }
       #composer-actions button.primary-action {
-        flex: 1 1 100%;
+        flex: 1 1 auto;
+      }
+      .msg.assistant {
+        position: relative;
+      }
+      #reshowHighlights.hidden,
+      body:not(.has-mark) #explainBtn {
+        display: none;
+      }
+      .copy-msg {
+        position: absolute;
+        top: 6px;
+        right: 8px;
+        padding: 2px 8px;
+        font-size: 11px;
+        color: var(--muted);
+        background: var(--panel);
+        opacity: 0;
+        transition: opacity 0.12s ease;
+      }
+      .msg.assistant:hover .copy-msg {
+        opacity: 1;
+      }
+      .load-older {
+        align-self: center;
+        font-size: 11px;
+        color: var(--muted);
+        padding: 4px 12px;
+        border-radius: 999px;
       }
 
       #reshowHighlights {
@@ -475,11 +502,9 @@
       ></textarea>
       <div id="composer-actions">
         <button id="askBtn" class="primary primary-action">Send</button>
-        <button id="explainBtn">Explain mark</button>
+        <button id="explainBtn" title="Ask the model to explain the marked region">Explain mark</button>
         <button id="clear" title="Clear this chat">Clear</button>
-        <button id="copy">Copy answer</button>
         <button id="reshowHighlights" class="hidden">Highlights</button>
-        <button id="copyPrompt">Copy prompt</button>
       </div>
     </div>
     <script>
@@ -597,6 +622,8 @@
         sessionHistoryLoading = true;
         const prevScrollHeight = chat.scrollHeight;
         const prevScrollTop = chat.scrollTop;
+        const loadBtn = chat.querySelector(".load-older");
+        if (loadBtn) loadBtn.textContent = "Loading earlier messages…";
         try {
           const data = await window.flickctx.loadSessionHistory(activeRoute, {
             limit: HISTORY_PAGE_SIZE,
@@ -630,6 +657,11 @@
           /* ignore */
         } finally {
           sessionHistoryLoading = false;
+          const stale = chat.querySelector(".load-older");
+          if (stale && !sessionHistoryHasMore) stale.remove();
+          if (sessionHistoryHasMore && chat.scrollHeight <= chat.clientHeight + 4) {
+            setTimeout(() => void loadOlderSessionHistory(), 0);
+          }
         }
       }
 
@@ -664,7 +696,24 @@
           sessionHistoryNextBefore =
             typeof data?.nextBefore === "number" ? data.nextBefore : 0;
           hydratedRouteKey = key;
-          if (!history.length) return;
+          if (!history.length) {
+            const hasTurns = messages.some(
+              (m) => m.role === "user" || m.role === "assistant"
+            );
+            if (!hasTurns) {
+              messages = [
+                {
+                  role: "system",
+                  text: `No earlier messages found in ${
+                    route.provider === "claude" ? "Claude Code" : "OpenCode"
+                  } · ${route.title || route.id}. New replies will appear here.`,
+                },
+                ...messages.filter((m) => m.role !== "system"),
+              ];
+              renderChat();
+            }
+            return;
+          }
           const banner =
             options.systemMessage ||
             historyScrollBanner(route, history.length, sessionHistoryHasMore);
@@ -687,6 +736,13 @@
           void loadOlderSessionHistory();
         }
       });
+      chat.addEventListener(
+        "wheel",
+        (e) => {
+          if (e.deltaY < 0 && chat.scrollTop <= 0) void loadOlderSessionHistory();
+        },
+        { passive: true }
+      );
 
       function hideRoutePicker() {
         routePicker.classList.remove("visible");
@@ -1056,9 +1112,20 @@
       }
 
       function renderChat(scrollOpts = {}) {
+        document.body.classList.toggle("has-mark", Boolean(pendingImagePath));
         const prevScrollHeight = scrollOpts.prevScrollHeight;
         const prevScrollTop = scrollOpts.prevScrollTop;
         chat.innerHTML = "";
+        if (sessionHistoryHasMore) {
+          const older = document.createElement("button");
+          older.type = "button";
+          older.className = "load-older";
+          older.textContent = sessionHistoryLoading
+            ? "Loading earlier messages…"
+            : "Load earlier messages";
+          older.onclick = () => void loadOlderSessionHistory();
+          chat.appendChild(older);
+        }
         for (const m of messages) {
           const el = document.createElement("div");
           el.className = "msg " + m.role + (m.pending ? " pending" : "") + (m.error ? " error" : "");
@@ -1101,8 +1168,17 @@
               html += escapeHtml(m.text || "Error");
             } else {
               html += `<div class="md">${renderMarkdown(m.text || "")}</div>`;
+              html += `<button type="button" class="copy-msg" title="Copy this reply">Copy</button>`;
             }
             el.innerHTML = html;
+            const copyBtn = el.querySelector(".copy-msg");
+            if (copyBtn) {
+              copyBtn.onclick = () => {
+                window.flickctx.copyText(String(m.text || ""));
+                copyBtn.textContent = "Copied";
+                setTimeout(() => (copyBtn.textContent = "Copy"), 1200);
+              };
+            }
           }
           chat.appendChild(el);
         }
@@ -1111,6 +1187,14 @@
             prevScrollTop + (chat.scrollHeight - prevScrollHeight);
         } else {
           chat.scrollTop = chat.scrollHeight;
+        }
+        if (
+          sessionHistoryHasMore &&
+          !sessionHistoryLoading &&
+          chat.scrollHeight <= chat.clientHeight + 4
+        ) {
+          // Nothing to scroll yet — pull older turns until the pane overflows.
+          setTimeout(() => void loadOlderSessionHistory(), 0);
         }
       }
 
@@ -1121,7 +1205,15 @@
       }
 
       function submit(question) {
-        if (!pendingImagePath || busy) return;
+        if (busy) return;
+        if (!pendingImagePath) {
+          messages.push({
+            role: "system",
+            text: "Mark a region (or take a Shot) first — then ask about it here.",
+          });
+          renderChat();
+          return;
+        }
         if (!activeRoute) {
           messages = [{
             role: "system",
@@ -1177,16 +1269,9 @@
         window.flickctx.clearChat && window.flickctx.clearChat();
         questionEl.focus();
       };
-      document.getElementById("copy").onclick = () => {
-        if (last?.explanation) window.flickctx.copyText(last.explanation);
-      };
       reshowHighlights.onclick = () => {
         window.flickctx.showHighlightsAgain &&
           window.flickctx.showHighlightsAgain();
-      };
-      document.getElementById("copyPrompt").onclick = () => {
-        if (last?.followUpPrompt)
-          window.flickctx.copyText(last.followUpPrompt);
       };
       askBtn.onclick = () => submit(questionEl.value);
       document.getElementById("explainBtn").onclick = () => submit("");

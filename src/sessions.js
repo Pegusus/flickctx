@@ -23,7 +23,9 @@ function newOpenCodeSessionId() {
 const DEFAULT_LIMIT = 40;
 const HISTORY_LIMIT = 80;
 const HISTORY_PAGE_DEFAULT = 12;
-const HISTORY_SCAN_LIMIT = 300;
+const HISTORY_SCAN_LIMIT = 5000;
+const HISTORY_TEXT_MAX = 24000;
+const HISTORY_FILE_MAX_BYTES = 160 * 1024 * 1024;
 
 function pageSessionHistory(all, options = {}) {
   const total = Array.isArray(all) ? all.length : 0;
@@ -47,6 +49,66 @@ function pageSessionHistory(all, options = {}) {
     nextBefore: start,
     total,
   };
+}
+
+function cleanHistoryText(value) {
+  let t = String(value ?? "").replace(/\r\n?/g, "\n");
+  t = t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "");
+  t = t.replace(/\n{3,}/g, "\n\n").trim();
+  if (!t) return "";
+  if (t.startsWith("<local-command-caveat>")) return "";
+  if (t.startsWith("<command-")) return "";
+  if (t.length > HISTORY_TEXT_MAX) return `${t.slice(0, HISTORY_TEXT_MAX)}\n\n…`;
+  return t;
+}
+
+function historyUserText(message) {
+  if (!message) return "";
+  const content = message.content;
+  if (typeof content === "string") return cleanHistoryText(content);
+  if (!Array.isArray(content)) return "";
+  const parts = [];
+  for (const block of content) {
+    if (block && block.type === "text" && block.text) parts.push(block.text);
+  }
+  return cleanHistoryText(parts.join("\n\n"));
+}
+
+/** Append a turn, folding consecutive assistant steps into one bubble. */
+function pushHistoryTurn(out, turn) {
+  const prev = out[out.length - 1];
+  if (turn.role === "assistant" && prev && prev.role === "assistant") {
+    const text = [prev.text === "(empty)" ? "" : prev.text, turn.text === "(empty)" ? "" : turn.text]
+      .filter(Boolean)
+      .join("\n\n");
+    const reasoning = [prev.reasoning, turn.reasoning].filter(Boolean).join("\n\n");
+    prev.text = text || "(empty)";
+    prev.reasoning = reasoning;
+    return;
+  }
+  out.push({ ...turn });
+}
+
+function readHistoryFile(filePath) {
+  try {
+    const st = fs.statSync(filePath);
+    if (st.size <= HISTORY_FILE_MAX_BYTES) {
+      return fs.readFileSync(filePath, "utf8");
+    }
+    // Huge transcripts: keep the newest part (and drop the cut first line).
+    const fd = fs.openSync(filePath, "r");
+    try {
+      const buf = Buffer.alloc(HISTORY_FILE_MAX_BYTES);
+      fs.readSync(fd, buf, 0, HISTORY_FILE_MAX_BYTES, st.size - HISTORY_FILE_MAX_BYTES);
+      const text = buf.toString("utf8");
+      const nl = text.indexOf("\n");
+      return nl >= 0 ? text.slice(nl + 1) : text;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return "";
+  }
 }
 
 function isHistoryNoise(text) {
@@ -99,7 +161,7 @@ function loadClaudeSessionHistory(session, limit = HISTORY_SCAN_LIMIT) {
     findClaudeSessionFile(session.id) ||
     "";
   if (!filePath || !fs.existsSync(filePath)) return [];
-  const raw = safeRead(filePath, 2_500_000) || "";
+  const raw = readHistoryFile(filePath);
   const out = [];
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
@@ -111,18 +173,19 @@ function loadClaudeSessionHistory(session, limit = HISTORY_SCAN_LIMIT) {
     }
     const type = String(record.type || "");
     if (type !== "user" && type !== "assistant") continue;
-    if (!record.message) continue;
+    if (!record.message || record.isSidechain || record.isMeta) continue;
     if (type === "user") {
-      const text = cleanTitle(extractMessageText(record.message));
+      const text = historyUserText(record.message);
       if (isHistoryNoise(text)) continue;
-      out.push({ role: "user", text });
+      pushHistoryTurn(out, { role: "user", text });
       continue;
     }
     const { text, reasoning } = assistantTextFromClaudeMessage(record.message);
-    if (isHistoryNoise(text) && !reasoning) continue;
-    out.push({
+    const clean = cleanHistoryText(text);
+    if (isHistoryNoise(clean) && !reasoning) continue;
+    pushHistoryTurn(out, {
       role: "assistant",
-      text: text || "(empty)",
+      text: clean || "(empty)",
       reasoning: reasoning || "",
     });
   }
@@ -203,14 +266,14 @@ function mapOpenCodeHistoryRows(messageRows, partsByMessage) {
     if (!textChunks.length && d?.summary?.body) {
       textChunks.push(String(d.summary.body).trim());
     }
-    const text = textChunks.join("\n\n").trim();
-    const reasoning = reasoningChunks.join("\n\n").trim();
+    const text = cleanHistoryText(textChunks.join("\n\n"));
+    const reasoning = cleanHistoryText(reasoningChunks.join("\n\n"));
     if (role === "user") {
       if (isHistoryNoise(text)) continue;
-      out.push({ role: "user", text });
+      pushHistoryTurn(out, { role: "user", text });
     } else {
       if (isHistoryNoise(text) && !reasoning) continue;
-      out.push({
+      pushHistoryTurn(out, {
         role: "assistant",
         text: text || "(empty)",
         reasoning,
@@ -218,6 +281,16 @@ function mapOpenCodeHistoryRows(messageRows, partsByMessage) {
     }
   }
   return out;
+}
+
+function groupPartsByMessage(rows) {
+  const map = new Map();
+  for (const r of rows || []) {
+    const id = r.message_id;
+    if (!map.has(id)) map.set(id, []);
+    map.get(id).push(r.data);
+  }
+  return map;
 }
 
 function queryOpenCodeHistoryWithNodeSqlite(dbPath, sessionId, limit) {
@@ -249,17 +322,29 @@ function queryOpenCodeHistoryWithNodeSqlite(dbPath, sessionId, limit) {
           )
           .all(sessionId, scan)
           .reverse();
-        const partsByMessage = new Map();
+        let partsByMessage = new Map();
         if (tables.has("part")) {
-          for (const m of messages) {
-            const parts = db
-              .prepare(
-                `SELECT data FROM part
-                 WHERE message_id = ?
-                 ORDER BY id ASC`
-              )
-              .all(m.id);
-            partsByMessage.set(m.id, parts.map((p) => p.data));
+          try {
+            partsByMessage = groupPartsByMessage(
+              db
+                .prepare(
+                  `SELECT message_id, data FROM part
+                   WHERE session_id = ?
+                   ORDER BY id ASC`
+                )
+                .all(sessionId)
+            );
+          } catch {
+            for (const m of messages) {
+              const parts = db
+                .prepare(
+                  `SELECT data FROM part
+                   WHERE message_id = ?
+                   ORDER BY id ASC`
+                )
+                .all(m.id);
+              partsByMessage.set(m.id, parts.map((p) => p.data));
+            }
           }
         }
         return mapOpenCodeHistoryRows(messages, partsByMessage);
@@ -281,15 +366,15 @@ function queryOpenCodeHistoryWithNodeSqlite(dbPath, sessionId, limit) {
           if (!d) continue;
           const role = String(d.role || ev.type || "").toLowerCase();
           if (role === "user") {
-            const text = cleanTitle(
+            const text = cleanHistoryText(
               d.summary?.body || d.text || d.content || ""
             );
-            if (!isHistoryNoise(text)) out.push({ role: "user", text });
+            if (!isHistoryNoise(text)) pushHistoryTurn(out, { role: "user", text });
           } else if (role === "assistant") {
-            const text = cleanTitle(d.text || d.content || "");
-            const reasoning = cleanTitle(d.reasoning || "");
+            const text = cleanHistoryText(d.text || d.content || "");
+            const reasoning = cleanHistoryText(d.reasoning || "");
             if (!isHistoryNoise(text) || reasoning) {
-              out.push({
+              pushHistoryTurn(out, {
                 role: "assistant",
                 text: text || "(empty)",
                 reasoning,
@@ -349,13 +434,13 @@ function queryOpenCodeHistoryWithSqlite3(dbPath, sessionId, limit) {
           if (!d) continue;
           const role = String(d.role || ev.type || "").toLowerCase();
           if (role === "user") {
-            const text = cleanTitle(
+            const text = cleanHistoryText(
               d.summary?.body || d.text || d.content || ""
             );
             if (!isHistoryNoise(text)) mapped.push({ role: "user", text });
           } else if (role === "assistant") {
-            const text = cleanTitle(d.text || d.content || "");
-            const reasoning = cleanTitle(d.reasoning || "");
+            const text = cleanHistoryText(d.text || d.content || "");
+            const reasoning = cleanHistoryText(d.reasoning || "");
             if (!isHistoryNoise(text) || reasoning) {
               mapped.push({
                 role: "assistant",
@@ -365,7 +450,9 @@ function queryOpenCodeHistoryWithSqlite3(dbPath, sessionId, limit) {
             }
           }
         }
-        return mapped.slice().reverse();
+        const merged = [];
+        for (const turn of mapped.slice().reverse()) pushHistoryTurn(merged, turn);
+        return merged;
       }
       return [];
     }
@@ -375,23 +462,40 @@ function queryOpenCodeHistoryWithSqlite3(dbPath, sessionId, limit) {
       execFileSync(sqlite3, ["-json", dbPath, msgSql], {
         encoding: "utf8",
         timeout: 8000,
+        maxBuffer: 256 * 1024 * 1024,
         stdio: ["ignore", "pipe", "ignore"],
         env: expandedEnv(),
       }) || "[]"
     ).reverse();
-    const partsByMessage = new Map();
+    let partsByMessage = new Map();
     if (tables.has("part")) {
-      for (const m of messages) {
-        const partSql = `SELECT data FROM part WHERE message_id = '${String(m.id).replace(/'/g, "''")}' ORDER BY id ASC;`;
-        const parts = JSON.parse(
-          execFileSync(sqlite3, ["-json", dbPath, partSql], {
-            encoding: "utf8",
-            timeout: 8000,
-            stdio: ["ignore", "pipe", "ignore"],
-            env: expandedEnv(),
-          }) || "[]"
+      try {
+        const bulkSql = `SELECT message_id, data FROM part WHERE session_id = '${sessionId.replace(/'/g, "''")}' ORDER BY id ASC;`;
+        partsByMessage = groupPartsByMessage(
+          JSON.parse(
+            execFileSync(sqlite3, ["-json", dbPath, bulkSql], {
+              encoding: "utf8",
+              timeout: 15000,
+              maxBuffer: 256 * 1024 * 1024,
+              stdio: ["ignore", "pipe", "ignore"],
+              env: expandedEnv(),
+            }) || "[]"
+          )
         );
-        partsByMessage.set(m.id, parts.map((p) => p.data));
+      } catch {
+        partsByMessage = new Map();
+        for (const m of messages) {
+          const partSql = `SELECT data FROM part WHERE message_id = '${String(m.id).replace(/'/g, "''")}' ORDER BY id ASC;`;
+          const parts = JSON.parse(
+            execFileSync(sqlite3, ["-json", dbPath, partSql], {
+              encoding: "utf8",
+              timeout: 8000,
+              stdio: ["ignore", "pipe", "ignore"],
+              env: expandedEnv(),
+            }) || "[]"
+          );
+          partsByMessage.set(m.id, parts.map((p) => p.data));
+        }
       }
     }
     return mapOpenCodeHistoryRows(messages, partsByMessage);
@@ -437,7 +541,7 @@ function loadOpenCodeHistoryFromStorage(sessionId, limit = HISTORY_SCAN_LIMIT) {
   for (const { json } of matches) {
     const role = String(json.role || json.type || "").toLowerCase();
     if (role === "user" || role === "assistant") {
-      const text = cleanTitle(
+      const text = cleanHistoryText(
         json.summary?.body ||
           json.text ||
           json.content ||
@@ -448,11 +552,11 @@ function loadOpenCodeHistoryFromStorage(sessionId, limit = HISTORY_SCAN_LIMIT) {
                 .join("\n\n")
             : "")
       );
-      const reasoning = cleanTitle(json.reasoning || "");
+      const reasoning = cleanHistoryText(json.reasoning || "");
       if (role === "user") {
-        if (!isHistoryNoise(text)) out.push({ role: "user", text });
+        if (!isHistoryNoise(text)) pushHistoryTurn(out, { role: "user", text });
       } else if (!isHistoryNoise(text) || reasoning) {
-        out.push({
+        pushHistoryTurn(out, {
           role: "assistant",
           text: text || "(empty)",
           reasoning,
@@ -461,21 +565,23 @@ function loadOpenCodeHistoryFromStorage(sessionId, limit = HISTORY_SCAN_LIMIT) {
       continue;
     }
     if (Array.isArray(json.parts)) {
-      const text = json.parts
-        .map((p) => (p?.type === "text" ? p.text : ""))
-        .filter(Boolean)
-        .join("\n\n")
-        .trim();
-      const reasoning = json.parts
-        .map((p) => (p?.type === "reasoning" ? p.text : ""))
-        .filter(Boolean)
-        .join("\n\n")
-        .trim();
+      const text = cleanHistoryText(
+        json.parts
+          .map((p) => (p?.type === "text" ? p.text : ""))
+          .filter(Boolean)
+          .join("\n\n")
+      );
+      const reasoning = cleanHistoryText(
+        json.parts
+          .map((p) => (p?.type === "reasoning" ? p.text : ""))
+          .filter(Boolean)
+          .join("\n\n")
+      );
       const guessRole = String(json.role || "assistant").toLowerCase();
       if (guessRole === "user" && !isHistoryNoise(text)) {
-        out.push({ role: "user", text });
+        pushHistoryTurn(out, { role: "user", text });
       } else if (!isHistoryNoise(text) || reasoning) {
-        out.push({
+        pushHistoryTurn(out, {
           role: "assistant",
           text: text || "(empty)",
           reasoning,
