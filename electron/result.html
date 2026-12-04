@@ -413,6 +413,39 @@
       .msg.assistant:hover .copy-msg {
         opacity: 1;
       }
+      #history-loader {
+        position: fixed;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 20;
+        display: none;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        font-size: 11px;
+        color: var(--muted);
+        background: var(--panel);
+        border: 1px solid rgba(232, 93, 4, 0.35);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+        pointer-events: none;
+      }
+      #history-loader.on {
+        display: inline-flex;
+      }
+      #history-loader .spinner {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        border: 2px solid rgba(232, 93, 4, 0.25);
+        border-top-color: var(--accent);
+        animation: history-spin 0.7s linear infinite;
+      }
+      @keyframes history-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
       .load-older {
         align-self: center;
         font-size: 11px;
@@ -512,6 +545,10 @@
       </label>
     </div>
     <div id="chat"></div>
+    <div id="history-loader" role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <span>Loading earlier messages…</span>
+    </div>
     <div id="composer" class="hidden">
       <label for="question">Continue about this mark</label>
       <textarea
@@ -627,6 +664,25 @@
         } from ${route.provider === "claude" ? "Claude Code" : "OpenCode"} · ${route.title || route.id}.`;
       }
 
+      const historyLoaderEl = document.getElementById("history-loader");
+      let historyLoaderHideTimer = 0;
+
+      function showHistoryLoader() {
+        clearTimeout(historyLoaderHideTimer);
+        const top = chat.getBoundingClientRect().top;
+        historyLoaderEl.style.top = Math.round(top + 8) + "px";
+        historyLoaderEl.classList.add("on");
+      }
+
+      function hideHistoryLoader(startedAt) {
+        const wait = Math.max(0, 450 - (Date.now() - startedAt));
+        clearTimeout(historyLoaderHideTimer);
+        historyLoaderHideTimer = setTimeout(
+          () => historyLoaderEl.classList.remove("on"),
+          wait
+        );
+      }
+
       async function loadOlderSessionHistory() {
         if (
           sessionHistoryLoading ||
@@ -642,7 +698,10 @@
         const prevScrollTop = chat.scrollTop;
         const loadBtn = chat.querySelector(".load-older");
         if (loadBtn) loadBtn.textContent = "Loading earlier messages…";
+        const loaderStartedAt = Date.now();
+        showHistoryLoader();
         try {
+          await new Promise((resolve) => requestAnimationFrame(() => resolve()));
           const data = await window.flickctx.loadSessionHistory(activeRoute, {
             limit: HISTORY_PAGE_SIZE,
             before: sessionHistoryNextBefore,
@@ -675,6 +734,7 @@
           /* ignore */
         } finally {
           sessionHistoryLoading = false;
+          hideHistoryLoader(loaderStartedAt);
           const stale = chat.querySelector(".load-older");
           if (stale && !sessionHistoryHasMore) stale.remove();
           if (sessionHistoryHasMore && chat.scrollHeight <= chat.clientHeight + 4) {
